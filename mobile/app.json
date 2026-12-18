@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "SmartAttend",
+    "slug": "smartattend",
+    "version": "1.0.0",
+    "scheme": "smartattend",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#FFFFFF"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.smartattend.app"
+    },
+    "android": {
+      "package": "com.smartattend.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0F294A"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-asset"
+    ]
+  }
+}
