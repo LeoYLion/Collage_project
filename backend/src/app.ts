@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env';
+import { getDb } from './db/database';
 import { errorHandler } from './middleware/errorHandler';
 import authRoutes from './routes/auth';
 import adminRoutes from './routes/admin';
@@ -39,8 +40,31 @@ export function createApp() {
   app.use('/api', apiLimiter);
   app.use('/api/auth/login', authLimiter);
 
-  const healthHandler = (_req: express.Request, res: express.Response) => {
-    res.json({ status: 'ok', service: 'smartattend-backend', timestamp: new Date().toISOString() });
+  const healthHandler = async (_req: express.Request, res: express.Response) => {
+    let dbStatus: 'connected' | 'disconnected' = 'disconnected';
+    let dbDialect: string = env.dbClient;
+
+    try {
+      const db = getDb();
+      dbDialect = db.dialect;
+      await db.get('SELECT 1 AS ok');
+      dbStatus = 'connected';
+    } catch {
+      dbStatus = 'disconnected';
+    }
+
+    const healthy = dbStatus === 'connected';
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
+      service: 'smartattend-backend',
+      uptime: Math.floor(process.uptime()),
+      environment: env.nodeEnv,
+      database: {
+        dialect: dbDialect,
+        status: dbStatus,
+      },
+      timestamp: new Date().toISOString(),
+    });
   };
   app.get('/api/health', healthHandler);
   app.get('/api/v1/health', healthHandler);

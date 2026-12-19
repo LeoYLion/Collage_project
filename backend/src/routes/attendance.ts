@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { getDb } from '../db/database';
+import { getDb, type DbClient } from '../db/database';
 import { authenticate, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { AppError } from '../middleware/errorHandler';
@@ -17,28 +17,34 @@ import {
 const router = Router();
 router.use(authenticate);
 
-function getTeacherIdForUser(userId: number): number {
-  const db = getDb();
-  const row = db.get<{ id: number }>('SELECT id FROM teachers WHERE user_id = ?', userId);
+async function getTeacherIdForUser(db: DbClient, userId: number): Promise<number> {
+  const row = await db.get<{ id: number }>('SELECT id FROM teachers WHERE user_id = ?', userId);
   if (!row) {
     throw new AppError(404, 'Teacher profile not found');
   }
   return row.id;
 }
 
-function parseReportFilters(query: Record<string, unknown>, userRole: string, userId: number): ReportFilters {
+async function parseReportFilters(
+  db: DbClient,
+  query: Record<string, unknown>,
+  userRole: string,
+  userId: number
+): Promise<ReportFilters> {
   const periodRaw = typeof query.period === 'string' ? query.period : undefined;
   const period =
     periodRaw === 'daily' || periodRaw === 'weekly' || periodRaw === 'monthly' || periodRaw === 'custom'
       ? periodRaw
       : 'daily';
 
-  const startDate = typeof query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.startDate)
-    ? query.startDate
-    : undefined;
-  const endDate = typeof query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.endDate)
-    ? query.endDate
-    : undefined;
+  const startDate =
+    typeof query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.startDate)
+      ? query.startDate
+      : undefined;
+  const endDate =
+    typeof query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.endDate)
+      ? query.endDate
+      : undefined;
 
   const classId = query.classId !== undefined ? Number(query.classId) : undefined;
   const subjectId = query.subjectId !== undefined ? Number(query.subjectId) : undefined;
@@ -54,25 +60,23 @@ function parseReportFilters(query: Record<string, unknown>, userRole: string, us
     throw new AppError(400, 'Invalid studentId');
   }
 
-  const teacherId = userRole === 'teacher' ? getTeacherIdForUser(userId) : undefined;
+  const teacherId = userRole === 'teacher' ? await getTeacherIdForUser(db, userId) : undefined;
 
   return { period, startDate, endDate, classId, subjectId, studentId, teacherId };
 }
 
-// 1. Attendance Reports (Admin & Teacher)
-router.get('/reports', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/reports', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
-    const filters = parseReportFilters(req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
-    const report = getAttendanceReports(db, filters);
+    const filters = await parseReportFilters(db, req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
+    const report = await getAttendanceReports(db, filters);
     res.json(report);
   } catch (err) {
     next(err);
   }
 });
 
-// 2. Student Attendance Percentage (Admin & Teacher)
-router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
     const studentId = Number(req.params.studentId);
@@ -80,7 +84,7 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
       throw new AppError(400, 'Invalid studentId');
     }
 
-    const student = db.get<{
+    const student = await db.get<{
       id: number;
       rollNumber: string;
       fullName: string;
@@ -88,8 +92,8 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
       className: string;
       section: string;
     }>(
-      `SELECT st.id, st.roll_number AS rollNumber, st.full_name AS fullName,
-              c.id AS classId, c.name AS className, c.section
+      `SELECT st.id, st.roll_number AS "rollNumber", st.full_name AS "fullName",
+              c.id AS "classId", c.name AS "className", c.section
        FROM students st
        JOIN classes c ON c.id = st.class_id
        WHERE st.id = ? AND st.is_active = 1`,
@@ -101,8 +105,8 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
 
     let teacherId: number | undefined;
     if (req.user!.role === 'teacher') {
-      teacherId = getTeacherIdForUser(req.user!.sub);
-      const assigned = db.get<{ id: number }>(
+      teacherId = await getTeacherIdForUser(db, req.user!.sub);
+      const assigned = await db.get<{ id: number }>(
         'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? LIMIT 1',
         teacherId,
         student.classId
@@ -112,14 +116,14 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
       }
     }
 
-    const thresholds = getThresholds(db);
+    const thresholds = await getThresholds(db);
     const whereTeacher = teacherId !== undefined ? 'AND sess.teacher_id = ?' : '';
     const extraParams = teacherId !== undefined ? [teacherId] : [];
 
-    const overall = db.get<{ totalLectures: number; presentCount: number; absentCount: number }>(
-      `SELECT COUNT(ar.id) AS totalLectures,
-              COALESCE(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END), 0) AS presentCount,
-              COALESCE(SUM(CASE WHEN ar.status = 'absent' THEN 1 ELSE 0 END), 0) AS absentCount
+    const overall = await db.get<{ totalLectures: number; presentCount: number; absentCount: number }>(
+      `SELECT COUNT(ar.id) AS "totalLectures",
+              COALESCE(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END), 0) AS "presentCount",
+              COALESCE(SUM(CASE WHEN ar.status = 'absent' THEN 1 ELSE 0 END), 0) AS "absentCount"
        FROM attendance_records ar
        JOIN attendance_sessions sess ON sess.id = ar.session_id
        WHERE ar.student_id = ? ${whereTeacher}`,
@@ -127,37 +131,47 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
       ...extraParams
     );
 
-    const totalLectures = overall?.totalLectures ?? 0;
-    const presentCount = overall?.presentCount ?? 0;
-    const absentCount = overall?.absentCount ?? 0;
+    const totalLectures = Number(overall?.totalLectures ?? 0);
+    const presentCount = Number(overall?.presentCount ?? 0);
+    const absentCount = Number(overall?.absentCount ?? 0);
     const percentage = calculatePercentage(presentCount, totalLectures);
 
-    const bySubject = db
-      .all<{
-        subjectId: number;
-        subjectCode: string;
-        subjectName: string;
-        totalLectures: number;
-        presentCount: number;
-        absentCount: number;
-      }>(
-        `SELECT sub.id AS subjectId, sub.code AS subjectCode, sub.name AS subjectName,
-                COUNT(ar.id) AS totalLectures,
-                COALESCE(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END), 0) AS presentCount,
-                COALESCE(SUM(CASE WHEN ar.status = 'absent' THEN 1 ELSE 0 END), 0) AS absentCount
-         FROM attendance_records ar
-         JOIN attendance_sessions sess ON sess.id = ar.session_id
-         JOIN subjects sub ON sub.id = sess.subject_id
-         WHERE ar.student_id = ? ${whereTeacher}
-         GROUP BY sub.id
-         ORDER BY sub.name ASC`,
-        studentId,
-        ...extraParams
-      )
-      .map((s) => {
-        const pct = calculatePercentage(s.presentCount, s.totalLectures);
-        return { ...s, attendancePercentage: pct, color: getAttendanceColor(pct, thresholds) };
-      });
+    const bySubjectRaw = await db.all<{
+      subjectId: number;
+      subjectCode: string;
+      subjectName: string;
+      totalLectures: number;
+      presentCount: number;
+      absentCount: number;
+    }>(
+      `SELECT sub.id AS "subjectId", sub.code AS "subjectCode", sub.name AS "subjectName",
+              COUNT(ar.id) AS "totalLectures",
+              COALESCE(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END), 0) AS "presentCount",
+              COALESCE(SUM(CASE WHEN ar.status = 'absent' THEN 1 ELSE 0 END), 0) AS "absentCount"
+       FROM attendance_records ar
+       JOIN attendance_sessions sess ON sess.id = ar.session_id
+       JOIN subjects sub ON sub.id = sess.subject_id
+       WHERE ar.student_id = ? ${whereTeacher}
+       GROUP BY sub.id, sub.code, sub.name
+       ORDER BY sub.name ASC`,
+      studentId,
+      ...extraParams
+    );
+
+    const bySubject = bySubjectRaw.map((s) => {
+      const tot = Number(s.totalLectures);
+      const pres = Number(s.presentCount);
+      const abs = Number(s.absentCount);
+      const pct = calculatePercentage(pres, tot);
+      return {
+        ...s,
+        totalLectures: tot,
+        presentCount: pres,
+        absentCount: abs,
+        attendancePercentage: pct,
+        color: getAttendanceColor(pct, thresholds),
+      };
+    });
 
     res.json({
       student,
@@ -176,25 +190,23 @@ router.get('/students/:studentId/percentage', requireRole('admin', 'teacher'), (
   }
 });
 
-// 3. Low Attendance / Defaulters (Admin & Teacher)
-router.get('/defaulters', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/defaulters', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
-    const filters = parseReportFilters(req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
+    const filters = await parseReportFilters(db, req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
     const thresholdParam = req.query.threshold !== undefined ? Number(req.query.threshold) : undefined;
     if (thresholdParam !== undefined && (!Number.isFinite(thresholdParam) || thresholdParam < 0 || thresholdParam > 100)) {
       throw new AppError(400, 'threshold must be between 0 and 100');
     }
 
-    const result = getLowAttendanceDefaulters(db, { ...filters, threshold: thresholdParam });
+    const result = await getLowAttendanceDefaulters(db, { ...filters, threshold: thresholdParam });
     res.json(result);
   } catch (err) {
     next(err);
   }
 });
 
-// 4. CSV Report Export (Admin & Teacher)
-router.get('/export', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/export', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
     const type = typeof req.query.type === 'string' ? req.query.type : 'student';
@@ -202,11 +214,11 @@ router.get('/export', requireRole('admin', 'teacher'), (req, res, next) => {
       throw new AppError(400, 'type must be one of: student, class, subject, monthly, low_attendance');
     }
 
-    const filters = parseReportFilters(req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
+    const filters = await parseReportFilters(db, req.query as Record<string, unknown>, req.user!.role, req.user!.sub);
     let csv = '';
 
     if (type === 'low_attendance') {
-      const data = getLowAttendanceDefaulters(db, filters);
+      const data = await getLowAttendanceDefaulters(db, filters);
       csv = toCsv(
         ['Roll Number', 'Student Name', 'Class', 'Section', 'Total Lectures', 'Attended', 'Missed', 'Percentage (%)', 'Status', 'Parent WhatsApp'],
         data.defaulters.map((d) => [
@@ -223,25 +235,25 @@ router.get('/export', requireRole('admin', 'teacher'), (req, res, next) => {
         ])
       );
     } else if (type === 'monthly') {
-      const data = getAttendanceReports(db, { ...filters, period: 'monthly' });
+      const data = await getAttendanceReports(db, { ...filters, period: 'monthly' });
       csv = toCsv(
         ['Month', 'Total Lectures', 'Present', 'Absent', 'Attendance Percentage (%)'],
         data.byPeriod.map((p) => [p.period, p.totalLectures, p.presentCount, p.absentCount, p.attendancePercentage])
       );
     } else if (type === 'class') {
-      const data = getAttendanceReports(db, filters);
+      const data = await getAttendanceReports(db, filters);
       csv = toCsv(
         ['Class', 'Section', 'Total Lectures', 'Present', 'Absent', 'Attendance Percentage (%)'],
         data.byClass.map((c) => [c.className, c.section, c.totalLectures, c.presentCount, c.absentCount, c.attendancePercentage])
       );
     } else if (type === 'subject') {
-      const data = getAttendanceReports(db, filters);
+      const data = await getAttendanceReports(db, filters);
       csv = toCsv(
         ['Subject Code', 'Subject Name', 'Total Lectures', 'Present', 'Absent', 'Attendance Percentage (%)'],
         data.bySubject.map((s) => [s.subjectCode, s.subjectName, s.totalLectures, s.presentCount, s.absentCount, s.attendancePercentage])
       );
     } else {
-      const data = getAttendanceReports(db, filters);
+      const data = await getAttendanceReports(db, filters);
       csv = toCsv(
         ['Roll Number', 'Student Name', 'Class', 'Section', 'Total Lectures', 'Present', 'Absent', 'Attendance Percentage (%)', 'Status'],
         data.byStudent.map((s) => [
@@ -266,11 +278,10 @@ router.get('/export', requireRole('admin', 'teacher'), (req, res, next) => {
   }
 });
 
-// 5. Configurable Threshold Settings
-router.get('/settings', requireRole('admin', 'teacher'), (_req, res, next) => {
+router.get('/settings', requireRole('admin', 'teacher'), async (_req, res, next) => {
   try {
     const db = getDb();
-    res.json({ thresholds: getThresholds(db) });
+    res.json({ thresholds: await getThresholds(db) });
   } catch (err) {
     next(err);
   }
@@ -285,33 +296,32 @@ const updateSettingsSchema = z
     message: 'orangeMin must be less than greenMin',
   });
 
-router.put('/settings', requireRole('admin'), validateBody(updateSettingsSchema), (req, res, next) => {
+router.put('/settings', requireRole('admin'), validateBody(updateSettingsSchema), async (req, res, next) => {
   try {
     const db = getDb();
     const { greenMin, orangeMin } = req.body as z.infer<typeof updateSettingsSchema>;
-    db.transaction(() => {
-      db.run(
+    await db.transaction(async (tx) => {
+      await tx.run(
         `INSERT INTO system_settings (key, value, updated_by_user_id, updated_at)
-         VALUES ('attendance_threshold_percent', ?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by_user_id = excluded.updated_by_user_id, updated_at = datetime('now')`,
+         VALUES ('attendance_threshold_percent', ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by_user_id = excluded.updated_by_user_id, updated_at = CURRENT_TIMESTAMP`,
         String(greenMin),
         req.user!.sub
       );
-      db.run(
+      await tx.run(
         `INSERT INTO system_settings (key, value, updated_by_user_id, updated_at)
-         VALUES ('orange_threshold_percent', ?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by_user_id = excluded.updated_by_user_id, updated_at = datetime('now')`,
+         VALUES ('orange_threshold_percent', ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by_user_id = excluded.updated_by_user_id, updated_at = CURRENT_TIMESTAMP`,
         String(orangeMin),
         req.user!.sub
       );
     });
-    res.json({ thresholds: getThresholds(db) });
+    res.json({ thresholds: await getThresholds(db) });
   } catch (err) {
     next(err);
   }
 });
 
-// 6. Attendance Correction Requests
 const createCorrectionSchema = z.object({
   sessionId: z.number().int().positive(),
   studentId: z.number().int().positive(),
@@ -319,15 +329,15 @@ const createCorrectionSchema = z.object({
   reason: z.string().trim().min(3, 'Correction reason must be at least 3 characters').max(500),
 });
 
-router.post('/corrections', requireRole('teacher'), validateBody(createCorrectionSchema), (req, res, next) => {
+router.post('/corrections', requireRole('teacher'), validateBody(createCorrectionSchema), async (req, res, next) => {
   try {
     const db = getDb();
-    const teacherId = getTeacherIdForUser(req.user!.sub);
+    const teacherId = await getTeacherIdForUser(db, req.user!.sub);
     const { sessionId, studentId, requestedStatus, reason } = req.body as z.infer<
       typeof createCorrectionSchema
     >;
 
-    const session = db.get<{ id: number; teacher_id: number }>(
+    const session = await db.get<{ id: number; teacher_id: number }>(
       'SELECT id, teacher_id FROM attendance_sessions WHERE id = ?',
       sessionId
     );
@@ -338,7 +348,7 @@ router.post('/corrections', requireRole('teacher'), validateBody(createCorrectio
       throw new AppError(403, 'You can only request corrections for your own attendance sessions');
     }
 
-    const record = db.get<{ id: number; status: 'present' | 'absent' }>(
+    const record = await db.get<{ id: number; status: 'present' | 'absent' }>(
       'SELECT id, status FROM attendance_records WHERE session_id = ? AND student_id = ?',
       sessionId,
       studentId
@@ -350,7 +360,7 @@ router.post('/corrections', requireRole('teacher'), validateBody(createCorrectio
       throw new AppError(400, `Student is already marked ${requestedStatus}`);
     }
 
-    const existingPending = db.get<{ id: number }>(
+    const existingPending = await db.get<{ id: number }>(
       "SELECT id FROM attendance_correction_requests WHERE session_id = ? AND student_id = ? AND status = 'pending'",
       sessionId,
       studentId
@@ -359,10 +369,10 @@ router.post('/corrections', requireRole('teacher'), validateBody(createCorrectio
       throw new AppError(409, 'A pending correction request already exists for this student in this session');
     }
 
-    const insertRes = db.run(
+    const insertRes = await db.run(
       `INSERT INTO attendance_correction_requests
         (session_id, student_id, teacher_id, requested_by_user_id, previous_status, requested_status, reason, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending') RETURNING id`,
       sessionId,
       studentId,
       teacherId,
@@ -388,7 +398,7 @@ router.post('/corrections', requireRole('teacher'), validateBody(createCorrectio
   }
 });
 
-router.get('/corrections', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/corrections', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
     const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
@@ -400,7 +410,7 @@ router.get('/corrections', requireRole('admin', 'teacher'), (req, res, next) => 
     const params: (string | number)[] = [];
 
     if (req.user!.role === 'teacher') {
-      const teacherId = getTeacherIdForUser(req.user!.sub);
+      const teacherId = await getTeacherIdForUser(db, req.user!.sub);
       clauses.push('cr.teacher_id = ?');
       params.push(teacherId);
     }
@@ -409,24 +419,24 @@ router.get('/corrections', requireRole('admin', 'teacher'), (req, res, next) => 
       params.push(statusFilter);
     }
 
-    const requests = db.all(
+    const requests = await db.all(
       `SELECT cr.id,
-              cr.session_id AS sessionId,
-              sess.session_date AS sessionDate,
-              cr.student_id AS studentId,
-              st.roll_number AS rollNumber,
-              st.full_name AS studentName,
-              c.name AS className,
+              cr.session_id AS "sessionId",
+              sess.session_date AS "sessionDate",
+              cr.student_id AS "studentId",
+              st.roll_number AS "rollNumber",
+              st.full_name AS "studentName",
+              c.name AS "className",
               c.section,
-              sub.name AS subjectName,
-              tu.full_name AS teacherName,
-              cr.previous_status AS previousStatus,
-              cr.requested_status AS requestedStatus,
+              sub.name AS "subjectName",
+              tu.full_name AS "teacherName",
+              cr.previous_status AS "previousStatus",
+              cr.requested_status AS "requestedStatus",
               cr.reason,
               cr.status,
-              cr.review_note AS reviewNote,
-              cr.created_at AS createdAt,
-              cr.reviewed_at AS reviewedAt
+              cr.review_note AS "reviewNote",
+              cr.created_at AS "createdAt",
+              cr.reviewed_at AS "reviewedAt"
        FROM attendance_correction_requests cr
        JOIN attendance_sessions sess ON sess.id = cr.session_id
        JOIN students st ON st.id = cr.student_id
@@ -449,7 +459,7 @@ const reviewSchema = z.object({
   reviewNote: z.string().trim().max(500).optional(),
 });
 
-router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(reviewSchema), (req, res, next) => {
+router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(reviewSchema), async (req, res, next) => {
   try {
     const db = getDb();
     const requestId = Number(req.params.id);
@@ -459,8 +469,8 @@ router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(revi
 
     const { reviewNote } = req.body as z.infer<typeof reviewSchema>;
 
-    const updated = db.transaction(() => {
-      const cr = db.get<{
+    const updated = await db.transaction(async (tx) => {
+      const cr = await tx.get<{
         id: number;
         session_id: number;
         student_id: number;
@@ -482,7 +492,7 @@ router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(revi
         throw new AppError(403, 'You cannot approve your own correction request');
       }
 
-      const currentRecord = db.get<{ status: 'present' | 'absent' }>(
+      const currentRecord = await tx.get<{ status: 'present' | 'absent' }>(
         'SELECT status FROM attendance_records WHERE session_id = ? AND student_id = ?',
         cr.session_id,
         cr.student_id
@@ -491,24 +501,24 @@ router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(revi
         throw new AppError(404, 'Attendance record no longer exists');
       }
 
-      db.run(
+      await tx.run(
         `UPDATE attendance_correction_requests
-         SET status = 'approved', reviewed_by_user_id = ?, review_note = ?, reviewed_at = datetime('now')
+         SET status = 'approved', reviewed_by_user_id = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         req.user!.sub,
         reviewNote ?? null,
         requestId
       );
 
-      db.run(
-        `UPDATE attendance_records SET status = ?, marked_at = datetime('now')
+      await tx.run(
+        `UPDATE attendance_records SET status = ?, marked_at = CURRENT_TIMESTAMP
          WHERE session_id = ? AND student_id = ?`,
         cr.requested_status,
         cr.session_id,
         cr.student_id
       );
 
-      const counts = db.get<{ total: number; present: number; absent: number }>(
+      const counts = await tx.get<{ total: number; present: number; absent: number }>(
         `SELECT COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END), 0) AS present,
                 COALESCE(SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END), 0) AS absent
@@ -517,17 +527,17 @@ router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(revi
         cr.session_id
       );
 
-      db.run(
+      await tx.run(
         `UPDATE attendance_sessions
-         SET status = 'edited', total_students = ?, present_count = ?, absent_count = ?, updated_at = datetime('now')
+         SET status = 'edited', total_students = ?, present_count = ?, absent_count = ?, updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
-        counts?.total ?? 0,
-        counts?.present ?? 0,
-        counts?.absent ?? 0,
+        Number(counts?.total ?? 0),
+        Number(counts?.present ?? 0),
+        Number(counts?.absent ?? 0),
         cr.session_id
       );
 
-      db.run(
+      await tx.run(
         `INSERT INTO attendance_audit_logs
           (session_id, student_id, teacher_id, edited_by_user_id, previous_status, new_status, action, reason)
          VALUES (?, ?, ?, ?, ?, ?, 'correction_approved', ?)`,
@@ -556,7 +566,7 @@ router.patch('/corrections/:id/approve', requireRole('admin'), validateBody(revi
   }
 });
 
-router.patch('/corrections/:id/reject', requireRole('admin'), validateBody(reviewSchema), (req, res, next) => {
+router.patch('/corrections/:id/reject', requireRole('admin'), validateBody(reviewSchema), async (req, res, next) => {
   try {
     const db = getDb();
     const requestId = Number(req.params.id);
@@ -565,7 +575,7 @@ router.patch('/corrections/:id/reject', requireRole('admin'), validateBody(revie
     }
     const { reviewNote } = req.body as z.infer<typeof reviewSchema>;
 
-    const cr = db.get<{ id: number; status: string }>(
+    const cr = await db.get<{ id: number; status: string }>(
       'SELECT id, status FROM attendance_correction_requests WHERE id = ?',
       requestId
     );
@@ -576,9 +586,9 @@ router.patch('/corrections/:id/reject', requireRole('admin'), validateBody(revie
       throw new AppError(409, `Correction request is already ${cr.status}`);
     }
 
-    db.run(
+    await db.run(
       `UPDATE attendance_correction_requests
-       SET status = 'rejected', reviewed_by_user_id = ?, review_note = ?, reviewed_at = datetime('now')
+       SET status = 'rejected', reviewed_by_user_id = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       req.user!.sub,
       reviewNote ?? null,
@@ -591,15 +601,14 @@ router.patch('/corrections/:id/reject', requireRole('admin'), validateBody(revie
   }
 });
 
-// 7. Immutable Audit Logs (Read-only)
-router.get('/audit-logs', requireRole('admin', 'teacher'), (req, res, next) => {
+router.get('/audit-logs', requireRole('admin', 'teacher'), async (req, res, next) => {
   try {
     const db = getDb();
     const clauses: string[] = ['1=1'];
     const params: (string | number)[] = [];
 
     if (req.user!.role === 'teacher') {
-      const teacherId = getTeacherIdForUser(req.user!.sub);
+      const teacherId = await getTeacherIdForUser(db, req.user!.sub);
       clauses.push('sess.teacher_id = ?');
       params.push(teacherId);
     }
@@ -624,21 +633,21 @@ router.get('/audit-logs', requireRole('admin', 'teacher'), (req, res, next) => {
     const limit = Math.min(Number(req.query.limit || 50), 200);
     const offset = Math.max(Number(req.query.offset || 0), 0);
 
-    const logs = db.all(
+    const logs = await db.all(
       `SELECT al.id,
-              al.session_id AS sessionId,
-              sess.session_date AS sessionDate,
-              al.student_id AS studentId,
-              st.roll_number AS rollNumber,
-              st.full_name AS studentName,
-              COALESCE(al.teacher_id, sess.teacher_id) AS teacherId,
-              al.edited_by_user_id AS editedByUserId,
-              eu.full_name AS editedByName,
-              al.previous_status AS previousStatus,
-              al.new_status AS newStatus,
+              al.session_id AS "sessionId",
+              sess.session_date AS "sessionDate",
+              al.student_id AS "studentId",
+              st.roll_number AS "rollNumber",
+              st.full_name AS "studentName",
+              COALESCE(al.teacher_id, sess.teacher_id) AS "teacherId",
+              al.edited_by_user_id AS "editedByUserId",
+              eu.full_name AS "editedByName",
+              al.previous_status AS "previousStatus",
+              al.new_status AS "newStatus",
               al.action,
               al.reason,
-              al.edited_at AS editedAt
+              al.edited_at AS "editedAt"
        FROM attendance_audit_logs al
        JOIN attendance_sessions sess ON sess.id = al.session_id
        JOIN students st ON st.id = al.student_id

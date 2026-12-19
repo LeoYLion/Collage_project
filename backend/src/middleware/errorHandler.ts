@@ -25,12 +25,13 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
+  const pgCode = (err as { code?: string } | null)?.code;
   const message = err instanceof Error ? err.message : 'Internal server error';
-  if (message.includes('UNIQUE constraint failed')) {
+  if (message.includes('UNIQUE constraint failed') || pgCode === '23505') {
     res.status(409).json({ error: 'A record with these unique details already exists' });
     return;
   }
-  if (message.includes('FOREIGN KEY constraint failed')) {
+  if (message.includes('FOREIGN KEY constraint failed') || pgCode === '23503') {
     res.status(400).json({ error: 'Referenced record does not exist' });
     return;
   }

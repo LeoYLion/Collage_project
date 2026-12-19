@@ -29,8 +29,8 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smartattend-p5-'));
     const db = getDb(path.join(tmpDir, 'test.db'));
     setDbInstance(db);
-    initializeSchema(db);
-    seedDatabase(db);
+    await initializeSchema(db);
+    await seedDatabase(db);
 
     const app = createApp();
     await new Promise<void>((resolve) => {
@@ -115,7 +115,7 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
     assert.equal(batch.processed, 0);
 
     const db = getDb();
-    const row = db.get<{ message_text: string; status: string }>(
+    const row = await db.get<{ message_text: string; status: string }>(
       'SELECT message_text, status FROM whatsapp_notifications WHERE session_id = ? LIMIT 1',
       body.session.id
     );
@@ -124,15 +124,20 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
     assert.ok(row?.message_text.includes('marked ABSENT for'));
 
     // Duplicate prevention check at DB level
-    const countBefore = db.get<{ c: number }>('SELECT COUNT(*) AS c FROM whatsapp_notifications WHERE session_id = ?', body.session.id)?.c;
-    db.run(
-      `INSERT OR IGNORE INTO whatsapp_notifications
+    const countBefore = (
+      await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM whatsapp_notifications WHERE session_id = ?', body.session.id)
+    )?.c;
+    await db.run(
+      `INSERT INTO whatsapp_notifications
         (session_id, student_id, parent_id, recipient_phone, template_name, payload_json, status)
-       VALUES (?, ?, 1, '+919811111101', 'student_absent_notification', '{}', 'queued')`,
+       VALUES (?, ?, 1, '+919811111101', 'student_absent_notification', '{}', 'queued')
+       ON CONFLICT (session_id, student_id) DO NOTHING`,
       body.session.id,
       students[1].id
     );
-    const countAfter = db.get<{ c: number }>('SELECT COUNT(*) AS c FROM whatsapp_notifications WHERE session_id = ?', body.session.id)?.c;
+    const countAfter = (
+      await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM whatsapp_notifications WHERE session_id = ?', body.session.id)
+    )?.c;
     assert.equal(countBefore, countAfter);
 
     const msg = formatAbsentMessage({
@@ -193,7 +198,7 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
     assert.equal(webhookBody.updatedCount, 1);
 
     const db = getDb();
-    const deliveredRow = db.get<{ status: string; delivered_at: string | null }>(
+    const deliveredRow = await db.get<{ status: string; delivered_at: string | null }>(
       'SELECT status, delivered_at FROM whatsapp_notifications WHERE provider_message_id = ?',
       'wamid.test.1'
     );
@@ -223,7 +228,7 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
 
     // Clear next_retry_at in DB to test invalid credentials (401 -> immediate failed)
     const db = getDb();
-    db.run("UPDATE whatsapp_notifications SET next_retry_at = NULL WHERE status = 'queued'");
+    await db.run("UPDATE whatsapp_notifications SET next_retry_at = NULL WHERE status = 'queued'");
 
     const invalidCredFetch = (async () =>
       new Response(JSON.stringify({ error: { message: 'Invalid OAuth access token' } }), { status: 401 })) as typeof fetch;
@@ -285,7 +290,7 @@ describe('Phase 5: WhatsApp Cloud API Integration', () => {
     assert.ok(batch.sent >= 1);
 
     const db = getDb();
-    const mockRow = db.get<{ is_mock: number; provider_message_id: string; error_message: string }>(
+    const mockRow = await db.get<{ is_mock: number; provider_message_id: string; error_message: string }>(
       "SELECT is_mock, provider_message_id, error_message FROM whatsapp_notifications WHERE provider_message_id LIKE 'mock-wamid-%' LIMIT 1"
     );
     assert.equal(mockRow?.is_mock, 1);

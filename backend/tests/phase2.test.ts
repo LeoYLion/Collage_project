@@ -27,8 +27,8 @@ describe('Phase 2: Database & Authentication', () => {
 
     const db = getDb(dbPath);
     setDbInstance(db);
-    initializeSchema(db);
-    seedDatabase(db);
+    await initializeSchema(db);
+    await seedDatabase(db);
 
     const app = createApp();
     await new Promise<void>((resolve) => {
@@ -60,11 +60,11 @@ describe('Phase 2: Database & Authentication', () => {
     return { status: res.status, body };
   }
 
-  it('initializes all required SQLite tables with WAL mode and foreign keys', () => {
+  it('initializes all required SQLite tables with WAL mode and foreign keys', async () => {
     const db = getDb();
-    const tables = db
-      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-      .map((r) => r.name);
+    const tables = (
+      await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    ).map((r) => r.name);
 
     const required = [
       'users',
@@ -84,16 +84,19 @@ describe('Phase 2: Database & Authentication', () => {
       assert.ok(tables.includes(table), `Expected table ${table} to exist`);
     }
 
-    const fk = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys');
+    const fk = await db.get<{ foreign_keys: number }>('PRAGMA foreign_keys');
     assert.equal(fk?.foreign_keys, 1);
 
-    const wal = db.get<{ journal_mode: string }>('PRAGMA journal_mode');
+    const wal = await db.get<{ journal_mode: string }>('PRAGMA journal_mode');
     assert.equal(wal?.journal_mode, 'wal');
   });
 
   it('hashes passwords and rejects invalid login credentials', async () => {
     const db = getDb();
-    const adminRow = db.get<{ password_hash: string }>('SELECT password_hash FROM users WHERE email = ?', 'admin@smartattend.edu');
+    const adminRow = await db.get<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE email = ?',
+      'admin@smartattend.edu'
+    );
     assert.ok(adminRow);
     assert.notEqual(adminRow.password_hash, 'Admin@123');
     assert.ok(adminRow.password_hash.startsWith('$2'));
@@ -269,7 +272,7 @@ describe('Phase 2: Database & Authentication', () => {
     assert.equal(newStudent.status, 201);
 
     // Backup test
-    const backupFile = createDatabaseBackup(path.join(tmpDir, 'backups'));
+    const backupFile = await createDatabaseBackup(path.join(tmpDir, 'backups'));
     assert.ok(fs.existsSync(backupFile));
 
     // Simulate restart: close and reopen DB
@@ -277,7 +280,7 @@ describe('Phase 2: Database & Authentication', () => {
     const reopenedDb = getDb(dbPath);
     setDbInstance(reopenedDb);
 
-    const persistedStudent = reopenedDb.get<{ full_name: string }>(
+    const persistedStudent = await reopenedDb.get<{ full_name: string }>(
       'SELECT full_name FROM students WHERE roll_number = ?',
       'IT301'
     );

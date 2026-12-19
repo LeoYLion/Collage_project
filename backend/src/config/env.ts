@@ -11,6 +11,9 @@ export const env = {
   bcryptSaltRounds: Number(process.env.BCRYPT_SALT_ROUNDS || 10),
   rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
   rateLimitMaxRequests: Number(process.env.RATE_LIMIT_MAX_REQUESTS || 200),
+  dbClient: (process.env.DB_CLIENT || (process.env.DATABASE_URL ? 'postgres' : 'sqlite')) as 'sqlite' | 'postgres',
+  databaseUrl: process.env.DATABASE_URL || '',
+  pgPoolMax: Number(process.env.PG_POOL_MAX || 5),
   whatsapp: {
     apiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0',
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',

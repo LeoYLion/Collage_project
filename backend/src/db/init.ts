@@ -4,17 +4,20 @@ import { seedDatabase } from './seed';
 
 dotenv.config();
 
-function main(): void {
-  const dbPath = resolveDbPath();
+async function main(): Promise<void> {
   const db = getDb();
-  initializeSchema(db);
+  const target = db.dialect === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : resolveDbPath();
+  await initializeSchema(db);
   if (process.argv.includes('--seed')) {
-    seedDatabase(db);
-    console.log(`Database initialized and seeded at ${dbPath}`);
+    await seedDatabase(db);
+    console.log(`Database initialized and seeded (${target})`);
   } else {
-    console.log(`Database schema initialized at ${dbPath}`);
+    console.log(`Database schema initialized (${target})`);
   }
-  db.close();
+  await db.close();
 }
 
-main();
+main().catch((err) => {
+  console.error('Database init failed:', err);
+  process.exit(1);
+});

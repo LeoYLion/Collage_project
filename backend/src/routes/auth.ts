@@ -23,11 +23,11 @@ interface UserRow {
   is_active: number;
 }
 
-router.post('/login', validateBody(loginSchema), (req, res, next) => {
+router.post('/login', validateBody(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body as z.infer<typeof loginSchema>;
     const db = getDb();
-    const user = db.get<UserRow>(
+    const user = await db.get<UserRow>(
       'SELECT id, email, password_hash, role, full_name, phone, is_active FROM users WHERE email = ?',
       email
     );
@@ -57,23 +57,27 @@ router.post('/login', validateBody(loginSchema), (req, res, next) => {
   }
 });
 
-router.post('/logout', authenticate, (req, res, next) => {
+router.post('/logout', authenticate, async (req, res, next) => {
   try {
     const db = getDb();
     const { jti, exp } = req.user!;
     const expiresAt = exp || Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
-    db.run('INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)', jti, expiresAt);
-    db.run('DELETE FROM revoked_tokens WHERE expires_at < ?', Math.floor(Date.now() / 1000));
+    await db.run(
+      'INSERT INTO revoked_tokens (jti, expires_at) VALUES (?, ?) ON CONFLICT (jti) DO NOTHING',
+      jti,
+      expiresAt
+    );
+    await db.run('DELETE FROM revoked_tokens WHERE expires_at < ?', Math.floor(Date.now() / 1000));
     res.json({ message: 'Logged out successfully' });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/me', authenticate, (req, res, next) => {
+router.get('/me', authenticate, async (req, res, next) => {
   try {
     const db = getDb();
-    const user = db.get<Omit<UserRow, 'password_hash'>>(
+    const user = await db.get<Omit<UserRow, 'password_hash'>>(
       'SELECT id, email, role, full_name, phone, is_active FROM users WHERE id = ?',
       req.user!.sub
     );
@@ -85,16 +89,16 @@ router.get('/me', authenticate, (req, res, next) => {
     let profile: Record<string, unknown> | null = null;
     if (user.role === 'teacher') {
       profile =
-        db.get(
-          'SELECT id AS teacherId, employee_code AS employeeCode, department FROM teachers WHERE user_id = ?',
+        (await db.get(
+          'SELECT id AS "teacherId", employee_code AS "employeeCode", department FROM teachers WHERE user_id = ?',
           user.id
-        ) ?? null;
+        )) ?? null;
     } else if (user.role === 'parent') {
       profile =
-        db.get(
-          'SELECT id AS parentId, whatsapp_number AS whatsappNumber, relationship FROM parents WHERE user_id = ?',
+        (await db.get(
+          'SELECT id AS "parentId", whatsapp_number AS "whatsappNumber", relationship FROM parents WHERE user_id = ?',
           user.id
-        ) ?? null;
+        )) ?? null;
     }
 
     res.json({

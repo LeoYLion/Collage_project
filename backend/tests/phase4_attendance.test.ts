@@ -29,8 +29,8 @@ describe('Phase 4: Advanced Attendance Management', () => {
     dbPath = path.join(tmpDir, 'test.db');
     const db = getDb(dbPath);
     setDbInstance(db);
-    initializeSchema(db);
-    seedDatabase(db);
+    await initializeSchema(db);
+    await seedDatabase(db);
 
     const app = createApp();
     await new Promise<void>((resolve) => {
@@ -226,13 +226,13 @@ describe('Phase 4: Advanced Attendance Management', () => {
     const reopened = getDb(dbPath);
     setDbInstance(reopened);
 
-    const auditCount = reopened.get<{ count: number }>(
+    const auditCount = await reopened.get<{ count: number }>(
       'SELECT COUNT(*) AS count FROM attendance_audit_logs WHERE session_id = ?',
       sessionId
     );
     assert.equal(auditCount?.count, 1);
 
-    const threshold = reopened.get<{ value: string }>(
+    const threshold = await reopened.get<{ value: string }>(
       "SELECT value FROM system_settings WHERE key = 'attendance_threshold_percent'"
     );
     assert.equal(threshold?.value, '80');

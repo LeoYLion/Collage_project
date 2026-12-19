@@ -5,7 +5,12 @@ import { getDb, resolveDbPath } from './database';
 
 dotenv.config();
 
-export function createDatabaseBackup(customBackupDir?: string): string {
+export async function createDatabaseBackup(customBackupDir?: string): Promise<string> {
+  const db = getDb();
+  if (db.dialect === 'postgres') {
+    throw new Error('SQLite file backup is not applicable when DB_CLIENT=postgres; use Supabase/pg_dump backups.');
+  }
+
   const dbPath = resolveDbPath();
   if (dbPath === ':memory:') {
     throw new Error('Cannot backup an in-memory database');
@@ -17,13 +22,17 @@ export function createDatabaseBackup(customBackupDir?: string): string {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupPath = path.join(backupDir, `smartattend-${timestamp}.db`);
 
-  const db = getDb();
-  // Ensure WAL changes are checkpointed and write a consistent snapshot using VACUUM INTO
-  db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
+  await db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
   return backupPath;
 }
 
 if (require.main === module) {
-  const out = createDatabaseBackup();
-  console.log(`Database backup created: ${out}`);
+  createDatabaseBackup()
+    .then((out) => {
+      console.log(`Database backup created: ${out}`);
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }

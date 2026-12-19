@@ -23,8 +23,8 @@ describe('Phase 3: Teacher Attendance Endpoints', () => {
     const dbPath = path.join(tmpDir, 'test.db');
     const db = getDb(dbPath);
     setDbInstance(db);
-    initializeSchema(db);
-    seedDatabase(db);
+    await initializeSchema(db);
+    await seedDatabase(db);
 
     const app = createApp();
     await new Promise<void>((resolve) => {

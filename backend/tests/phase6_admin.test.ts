@@ -23,8 +23,8 @@ describe('Phase 6: Admin Dashboard Endpoints', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smartattend-p6-'));
     const db = getDb(path.join(tmpDir, 'test.db'));
     setDbInstance(db);
-    initializeSchema(db);
-    seedDatabase(db);
+    await initializeSchema(db);
+    await seedDatabase(db);
 
     const app = createApp();
     await new Promise<void>((resolve) => {

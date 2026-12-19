@@ -35,7 +35,6 @@ export async function processNotificationBatch(
 
   const configStatus = getWhatsAppConfigStatus();
   if (configStatus.mode === 'unconfigured') {
-    // Safe demo mode: keep notifications queued without crashing or failing them
     return { processed: 0, sent: 0, failed: 0, requeued: 0, skippedUnconfigured: true };
   }
 
@@ -50,13 +49,15 @@ export async function processNotificationBatch(
 
   try {
     const db = getDb();
-    const pending = db.all<QueuedNotificationRow>(
+    const nowIso = new Date().toISOString();
+    const pending = await db.all<QueuedNotificationRow>(
       `SELECT id, recipient_phone, template_name, payload_json, retry_count
        FROM whatsapp_notifications
        WHERE status = 'queued'
-         AND (next_retry_at IS NULL OR next_retry_at <= datetime('now'))
+         AND (next_retry_at IS NULL OR next_retry_at <= ?)
        ORDER BY created_at ASC, id ASC
        LIMIT ?`,
+      nowIso,
       batchSize
     );
 
@@ -66,7 +67,7 @@ export async function processNotificationBatch(
       try {
         params = JSON.parse(row.payload_json) as NotificationTemplateParams;
       } catch {
-        db.run(
+        await db.run(
           `UPDATE whatsapp_notifications
            SET status = 'failed', error_message = 'Invalid notification payload JSON'
            WHERE id = ?`,
@@ -84,13 +85,13 @@ export async function processNotificationBatch(
       );
 
       if (result.ok) {
-        db.run(
+        await db.run(
           `UPDATE whatsapp_notifications
            SET status = 'sent',
                provider_message_id = ?,
                is_mock = ?,
                error_message = ?,
-               sent_at = datetime('now'),
+               sent_at = CURRENT_TIMESTAMP,
                next_retry_at = NULL
            WHERE id = ?`,
           result.providerMessageId ?? null,
@@ -103,20 +104,21 @@ export async function processNotificationBatch(
         const nextRetryCount = row.retry_count + 1;
         if (result.retryable && nextRetryCount < env.whatsapp.maxRetries) {
           const delaySeconds = Math.min(30 * Math.pow(2, row.retry_count), 900);
-          db.run(
+          const nextRetryIso = new Date(Date.now() + delaySeconds * 1000).toISOString();
+          await db.run(
             `UPDATE whatsapp_notifications
              SET retry_count = ?,
                  error_message = ?,
-                 next_retry_at = datetime('now', '+' || ? || ' seconds')
+                 next_retry_at = ?
              WHERE id = ?`,
             nextRetryCount,
             result.error ?? 'Temporary error',
-            delaySeconds,
+            nextRetryIso,
             row.id
           );
           summary.requeued++;
         } else {
-          db.run(
+          await db.run(
             `UPDATE whatsapp_notifications
              SET status = 'failed',
                  retry_count = ?,

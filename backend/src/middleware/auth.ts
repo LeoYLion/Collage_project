@@ -36,7 +36,7 @@ export function signAuthToken(user: { id: number; role: UserRole; email: string 
   });
 }
 
-export function authenticate(req: Request, res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Authentication required' });
@@ -57,13 +57,13 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
     }
 
     const db = getDb();
-    const revoked = db.get<{ jti: string }>('SELECT jti FROM revoked_tokens WHERE jti = ?', decoded.jti);
+    const revoked = await db.get<{ jti: string }>('SELECT jti FROM revoked_tokens WHERE jti = ?', decoded.jti);
     if (revoked) {
       res.status(401).json({ error: 'Token has been revoked' });
       return;
     }
 
-    const activeUser = db.get<{ is_active: number }>('SELECT is_active FROM users WHERE id = ?', decoded.sub);
+    const activeUser = await db.get<{ is_active: number }>('SELECT is_active FROM users WHERE id = ?', decoded.sub);
     if (!activeUser || activeUser.is_active !== 1) {
       res.status(401).json({ error: 'Account is inactive or not found' });
       return;

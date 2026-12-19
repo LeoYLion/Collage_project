@@ -2,14 +2,10 @@ services:
   - type: web
     name: smartattend-backend
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: cd backend && npm ci && npm run build
     startCommand: cd backend && node dist/index.js
     healthCheckPath: /api/health
-    disk:
-      name: smartattend-sqlite-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
@@ -17,8 +13,12 @@ services:
         value: 24.13.0
       - key: PORT
         value: 4000
-      - key: SQLITE_DB_PATH
-        value: /var/data/smartattend.db
+      - key: DB_CLIENT
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: PG_POOL_MAX
+        value: 5
       - key: CORS_ORIGIN
         sync: false
       - key: JWT_SECRET

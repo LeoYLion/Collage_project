@@ -10,7 +10,6 @@ import { triggerNotificationWorker } from '../services/whatsappWorker';
 
 export const webhookRouter = Router();
 
-// GET /api/webhooks/whatsapp — Meta Webhook Verification
 webhookRouter.get('/', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
@@ -69,8 +68,7 @@ const metaWebhookSchema = z.object({
     .optional(),
 });
 
-// POST /api/webhooks/whatsapp — Meta Delivery Status Events
-webhookRouter.post('/', (req, res, next) => {
+webhookRouter.post('/', async (req, res, next) => {
   try {
     const parsed = metaWebhookSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -89,11 +87,11 @@ webhookRouter.post('/', (req, res, next) => {
               ? st.errors?.[0]?.message || st.errors?.[0]?.title || 'Meta reported delivery failure'
               : null;
 
-          const result = db.run(
+          const result = await db.run(
             `UPDATE whatsapp_notifications
              SET status = ?,
                  error_message = COALESCE(?, error_message),
-                 delivered_at = CASE WHEN ? IN ('delivered', 'read') THEN COALESCE(delivered_at, datetime('now')) ELSE delivered_at END
+                 delivered_at = CASE WHEN ? IN ('delivered', 'read') THEN COALESCE(delivered_at, CURRENT_TIMESTAMP) ELSE delivered_at END
              WHERE provider_message_id = ?`,
             st.status,
             errorMsg,
@@ -114,11 +112,10 @@ webhookRouter.post('/', (req, res, next) => {
 export const adminNotificationsRouter = Router();
 adminNotificationsRouter.use(authenticate, requireRole('admin'));
 
-// GET /api/admin/notifications/stats
-adminNotificationsRouter.get('/stats', (_req, res, next) => {
+adminNotificationsRouter.get('/stats', async (_req, res, next) => {
   try {
     const db = getDb();
-    const row = db.get<{
+    const row = await db.get<{
       total: number;
       queued: number;
       sent: number;
@@ -133,12 +130,22 @@ adminNotificationsRouter.get('/stats', (_req, res, next) => {
               COALESCE(SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END), 0) AS delivered,
               COALESCE(SUM(CASE WHEN status = 'read' THEN 1 ELSE 0 END), 0) AS read,
               COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
-              COALESCE(SUM(CASE WHEN is_mock = 1 THEN 1 ELSE 0 END), 0) AS mockCount
+              COALESCE(SUM(CASE WHEN is_mock = 1 THEN 1 ELSE 0 END), 0) AS "mockCount"
        FROM whatsapp_notifications`
     );
 
     res.json({
-      stats: row ?? { total: 0, queued: 0, sent: 0, delivered: 0, read: 0, failed: 0, mockCount: 0 },
+      stats: row
+        ? {
+            total: Number(row.total),
+            queued: Number(row.queued),
+            sent: Number(row.sent),
+            delivered: Number(row.delivered),
+            read: Number(row.read),
+            failed: Number(row.failed),
+            mockCount: Number(row.mockCount),
+          }
+        : { total: 0, queued: 0, sent: 0, delivered: 0, read: 0, failed: 0, mockCount: 0 },
       configStatus: getWhatsAppConfigStatus(),
     });
   } catch (err) {
@@ -146,7 +153,7 @@ adminNotificationsRouter.get('/stats', (_req, res, next) => {
   }
 });
 
-function queryNotifications(
+async function queryNotifications(
   filters: { status?: string; date?: string; sessionId?: number; limit: number; offset: number }
 ) {
   const db = getDb();
@@ -166,7 +173,7 @@ function queryNotifications(
     params.push(filters.sessionId);
   }
 
-  const totalRow = db.get<{ count: number }>(
+  const totalRow = await db.get<{ count: number }>(
     `SELECT COUNT(*) AS count
      FROM whatsapp_notifications wn
      JOIN attendance_sessions sess ON sess.id = wn.session_id
@@ -174,28 +181,28 @@ function queryNotifications(
     ...params
   );
 
-  const notifications = db.all(
+  const notifications = await db.all(
     `SELECT wn.id,
-            wn.session_id AS sessionId,
-            sess.session_date AS sessionDate,
-            wn.student_id AS studentId,
-            st.roll_number AS rollNumber,
-            st.full_name AS studentName,
-            c.name AS className,
+            wn.session_id AS "sessionId",
+            sess.session_date AS "sessionDate",
+            wn.student_id AS "studentId",
+            st.roll_number AS "rollNumber",
+            st.full_name AS "studentName",
+            c.name AS "className",
             c.section,
-            sub.name AS subjectName,
-            wn.parent_id AS parentId,
-            pu.full_name AS parentName,
-            wn.recipient_phone AS recipientPhone,
-            wn.template_name AS templateName,
+            sub.name AS "subjectName",
+            wn.parent_id AS "parentId",
+            pu.full_name AS "parentName",
+            wn.recipient_phone AS "recipientPhone",
+            wn.template_name AS "templateName",
             wn.status,
-            wn.provider_message_id AS providerMessageId,
-            wn.error_message AS errorMessage,
-            wn.retry_count AS retryCount,
-            wn.is_mock AS isMock,
-            wn.created_at AS createdAt,
-            wn.sent_at AS sentAt,
-            wn.delivered_at AS deliveredAt
+            wn.provider_message_id AS "providerMessageId",
+            wn.error_message AS "errorMessage",
+            wn.retry_count AS "retryCount",
+            wn.is_mock AS "isMock",
+            wn.created_at AS "createdAt",
+            wn.sent_at AS "sentAt",
+            wn.delivered_at AS "deliveredAt"
      FROM whatsapp_notifications wn
      JOIN attendance_sessions sess ON sess.id = wn.session_id
      JOIN students st ON st.id = wn.student_id
@@ -211,11 +218,10 @@ function queryNotifications(
     filters.offset
   );
 
-  return { total: totalRow?.count ?? 0, notifications };
+  return { total: Number(totalRow?.count ?? 0), notifications };
 }
 
-// GET /api/admin/notifications
-adminNotificationsRouter.get('/', (req, res, next) => {
+adminNotificationsRouter.get('/', async (req, res, next) => {
   try {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     if (status && !['queued', 'sent', 'delivered', 'read', 'failed'].includes(status)) {
@@ -233,19 +239,18 @@ adminNotificationsRouter.get('/', (req, res, next) => {
     const limit = Math.min(Number(req.query.limit || 25), 100);
     const offset = Math.max(Number(req.query.offset || 0), 0);
 
-    const data = queryNotifications({ status, date, sessionId, limit, offset });
+    const data = await queryNotifications({ status, date, sessionId, limit, offset });
     res.json({ ...data, limit, offset });
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/admin/notifications/failed
-adminNotificationsRouter.get('/failed', (req, res, next) => {
+adminNotificationsRouter.get('/failed', async (req, res, next) => {
   try {
     const limit = Math.min(Number(req.query.limit || 25), 100);
     const offset = Math.max(Number(req.query.offset || 0), 0);
-    const data = queryNotifications({ status: 'failed', limit, offset });
+    const data = await queryNotifications({ status: 'failed', limit, offset });
     res.json({ ...data, limit, offset });
   } catch (err) {
     next(err);
@@ -257,8 +262,7 @@ const retrySchema = z.object({
   notificationIds: z.array(z.number().int().positive()).optional(),
 });
 
-// POST /api/admin/notifications/retry
-adminNotificationsRouter.post('/retry', validateBody(retrySchema), (req, res, next) => {
+adminNotificationsRouter.post('/retry', validateBody(retrySchema), async (req, res, next) => {
   try {
     const db = getDb();
     const { notificationId, notificationIds } = req.body as z.infer<typeof retrySchema>;
@@ -267,7 +271,7 @@ adminNotificationsRouter.post('/retry', validateBody(retrySchema), (req, res, ne
     let changes = 0;
     if (ids.length > 0) {
       const placeholders = ids.map(() => '?').join(', ');
-      const result = db.run(
+      const result = await db.run(
         `UPDATE whatsapp_notifications
          SET status = 'queued', next_retry_at = NULL, error_message = NULL
          WHERE id IN (${placeholders}) AND status = 'failed'`,
@@ -275,7 +279,7 @@ adminNotificationsRouter.post('/retry', validateBody(retrySchema), (req, res, ne
       );
       changes = Number(result.changes);
     } else {
-      const result = db.run(
+      const result = await db.run(
         `UPDATE whatsapp_notifications
          SET status = 'queued', next_retry_at = NULL, error_message = NULL
          WHERE status = 'failed'`
@@ -293,8 +297,7 @@ adminNotificationsRouter.post('/retry', validateBody(retrySchema), (req, res, ne
   }
 });
 
-// GET /api/admin/notifications/:id
-adminNotificationsRouter.get('/:id', (req, res, next) => {
+adminNotificationsRouter.get('/:id', async (req, res, next) => {
   try {
     const db = getDb();
     const id = Number(req.params.id);
@@ -302,30 +305,30 @@ adminNotificationsRouter.get('/:id', (req, res, next) => {
       throw new AppError(400, 'Invalid notification ID');
     }
 
-    const notification = db.get(
+    const notification = await db.get(
       `SELECT wn.id,
-              wn.session_id AS sessionId,
-              sess.session_date AS sessionDate,
-              wn.student_id AS studentId,
-              st.roll_number AS rollNumber,
-              st.full_name AS studentName,
-              c.name AS className,
+              wn.session_id AS "sessionId",
+              sess.session_date AS "sessionDate",
+              wn.student_id AS "studentId",
+              st.roll_number AS "rollNumber",
+              st.full_name AS "studentName",
+              c.name AS "className",
               c.section,
-              sub.name AS subjectName,
-              wn.parent_id AS parentId,
-              pu.full_name AS parentName,
-              wn.recipient_phone AS recipientPhone,
-              wn.template_name AS templateName,
-              wn.payload_json AS payloadJson,
-              wn.message_text AS messageText,
+              sub.name AS "subjectName",
+              wn.parent_id AS "parentId",
+              pu.full_name AS "parentName",
+              wn.recipient_phone AS "recipientPhone",
+              wn.template_name AS "templateName",
+              wn.payload_json AS "payloadJson",
+              wn.message_text AS "messageText",
               wn.status,
-              wn.provider_message_id AS providerMessageId,
-              wn.error_message AS errorMessage,
-              wn.retry_count AS retryCount,
-              wn.is_mock AS isMock,
-              wn.created_at AS createdAt,
-              wn.sent_at AS sentAt,
-              wn.delivered_at AS deliveredAt
+              wn.provider_message_id AS "providerMessageId",
+              wn.error_message AS "errorMessage",
+              wn.retry_count AS "retryCount",
+              wn.is_mock AS "isMock",
+              wn.created_at AS "createdAt",
+              wn.sent_at AS "sentAt",
+              wn.delivered_at AS "deliveredAt"
        FROM whatsapp_notifications wn
        JOIN attendance_sessions sess ON sess.id = wn.session_id
        JOIN students st ON st.id = wn.student_id
