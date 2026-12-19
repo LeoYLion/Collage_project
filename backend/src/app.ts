@@ -16,8 +16,32 @@ export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
+  const rawCorsOrigin = env.corsOrigin.trim();
+  const allowedOrigins = new Set(
+    rawCorsOrigin
+      .split(/[,\r\n]+/)
+      .map((value) => value.trim().replace(/^['"]|['"]$/g, '').replace(/\/+$/, ''))
+      .filter(Boolean)
+  );
+  if (env.nodeEnv !== 'production') {
+    allowedOrigins.add('http://localhost:5173');
+  }
+  const corsOptions: cors.CorsOptions =
+    rawCorsOrigin === '*'
+      ? { origin: '*' }
+      : {
+          origin(origin, callback) {
+            // Allow non-browser clients (mobile apps, curl, Render health checks)
+            if (!origin) {
+              callback(null, true);
+              return;
+            }
+            callback(null, allowedOrigins.has(origin.replace(/\/+$/, '')));
+          },
+        };
+
   app.use(helmet());
-  app.use(cors({ origin: env.corsOrigin }));
+  app.use(cors(corsOptions));
   app.use(express.json({ limit: '1mb' }));
 
   const apiLimiter = rateLimit({
