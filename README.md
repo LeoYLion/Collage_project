@@ -55,5 +55,35 @@ Smart Attendance & Parent Communication System (Teacher Mobile App + Admin Web D
 4. Run TypeScript check and start Expo:
    ```bash
    npm run typecheck
-   npm run android
+   npx expo start --clear
    ```
+
+## Phase 4: Advanced Attendance Management APIs
+
+- **Reports**: `GET /api/attendance/reports` (`period=daily|weekly|monthly|custom`, `startDate`, `endDate`, `classId`, `subjectId`, `studentId`)
+- **Student Percentage**: `GET /api/attendance/students/:studentId/percentage`
+- **Low Attendance Defaulters**: `GET /api/attendance/defaulters`
+- **Configurable Thresholds**: `GET /api/attendance/settings`, `PUT /api/attendance/settings` (Admin)
+- **Corrections**: `POST /api/attendance/corrections` (Teacher), `GET /api/attendance/corrections`, `PATCH /api/attendance/corrections/:id/approve` (Admin), `PATCH /api/attendance/corrections/:id/reject` (Admin)
+- **Audit Logs (Read-Only)**: `GET /api/attendance/audit-logs`
+- **CSV Export**: `GET /api/attendance/export?type=student|class|subject|monthly|low_attendance`
+
+## Phase 5: WhatsApp Cloud API & Webhooks
+
+- **Webhooks**: `GET /api/webhooks/whatsapp` (verification) & `POST /api/webhooks/whatsapp` (delivery status)
+- **Admin Notification APIs**: `GET /api/admin/notifications/stats`, `GET /api/admin/notifications`, `GET /api/admin/notifications/failed`, `POST /api/admin/notifications/retry`, `GET /api/admin/notifications/:id`
+- See [documentation/whatsapp-setup.md](documentation/whatsapp-setup.md) for Meta Cloud API, template, and demo/mock mode configuration.
+
+## Quick Start (Admin Web Dashboard - React + Vite)
+
+1. Navigate to `smartattend/admin-panel` and install dependencies:
+   ```bash
+   npm install
+   ```
+2. Copy `.env.example` to `.env` (`VITE_API_URL=http://localhost:4000/api`).
+3. Start the dev server (or build for production):
+   ```bash
+   npm run dev
+   npm run build
+   ```
+4. Log in at `http://localhost:5173` using `admin@smartattend.edu` / `Admin@123`.

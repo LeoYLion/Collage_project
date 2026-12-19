@@ -8,9 +8,12 @@ import authRoutes from './routes/auth';
 import adminRoutes from './routes/admin';
 import teacherRoutes from './routes/teacher';
 import parentRoutes from './routes/parent';
+import attendanceRoutes from './routes/attendance';
+import { adminNotificationsRouter, webhookRouter } from './routes/whatsapp';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(helmet());
   app.use(cors({ origin: env.corsOrigin }));
@@ -46,6 +49,9 @@ export function createApp() {
   app.use('/api/admin', adminRoutes);
   app.use('/api/teacher', teacherRoutes);
   app.use('/api/parent', parentRoutes);
+  app.use('/api/attendance', attendanceRoutes);
+  app.use('/api/admin/notifications', adminNotificationsRouter);
+  app.use('/api/webhooks/whatsapp', webhookRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Endpoint not found' });

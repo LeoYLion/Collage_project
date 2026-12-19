@@ -135,6 +135,7 @@ export interface SubmitAttendanceResponse {
 export interface AttendanceHistoryItem {
   sessionId: number;
   date: string;
+  classId?: number;
   className: string;
   section: string;
   subjectName: string;
@@ -146,6 +147,94 @@ export interface AttendanceHistoryItem {
   submittedAt: string;
   notificationsTotal: number;
   notificationsSent: number;
+}
+
+export type AttendanceColor = 'green' | 'orange' | 'red';
+
+export interface SessionDetailResponse {
+  session: {
+    sessionId: number;
+    date: string;
+    classId: number;
+    className: string;
+    section: string;
+    subjectName: string;
+    subjectCode: string;
+    totalStudents: number;
+    presentCount: number;
+    absentCount: number;
+    status: string;
+    attendancePercentage: number;
+    color: AttendanceColor;
+  };
+  students: {
+    studentId: number;
+    rollNumber: string;
+    fullName: string;
+    status: 'present' | 'absent';
+    overallTotal: number;
+    overallPresent: number;
+    overallPercentage: number;
+    color: AttendanceColor;
+    pendingCorrectionStatus: string | null;
+  }[];
+}
+
+export interface CorrectionRequestItem {
+  id: number;
+  sessionId: number;
+  sessionDate: string;
+  studentId: number;
+  rollNumber: string;
+  studentName: string;
+  className: string;
+  section: string;
+  subjectName: string;
+  previousStatus: 'present' | 'absent';
+  requestedStatus: 'present' | 'absent';
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNote: string | null;
+  createdAt: string;
+}
+
+export interface AttendanceReportResponse {
+  summary: {
+    totalSessions: number;
+    totalLectures: number;
+    presentCount: number;
+    absentCount: number;
+    attendancePercentage: number;
+    color: AttendanceColor;
+  };
+  byClass: {
+    classId: number;
+    className: string;
+    section: string;
+    totalLectures: number;
+    presentCount: number;
+    absentCount: number;
+    attendancePercentage: number;
+    color: AttendanceColor;
+  }[];
+}
+
+export interface DefaultersResponse {
+  threshold: number;
+  count: number;
+  defaulters: {
+    studentId: number;
+    rollNumber: string;
+    fullName: string;
+    classId: number;
+    className: string;
+    section: string;
+    totalLectures: number;
+    attendedLectures: number;
+    missedLectures: number;
+    attendancePercentage: number;
+    color: AttendanceColor;
+  }[];
 }
 
 export const api = {
@@ -174,8 +263,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getAttendanceHistory: (limit = 30, offset = 0) =>
-    request<{ history: AttendanceHistoryItem[] }>(
-      `/teacher/attendance/history?limit=${limit}&offset=${offset}`
-    ),
+  getAttendanceHistory: (
+    limit = 30,
+    offset = 0,
+    filters?: { startDate?: string; endDate?: string; classId?: number }
+  ) => {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (filters?.startDate) qs.set('startDate', filters.startDate);
+    if (filters?.endDate) qs.set('endDate', filters.endDate);
+    if (filters?.classId) qs.set('classId', String(filters.classId));
+    return request<{ history: AttendanceHistoryItem[] }>(`/teacher/attendance/history?${qs.toString()}`);
+  },
+  getSessionDetail: (sessionId: number) =>
+    request<SessionDetailResponse>(`/teacher/attendance/${sessionId}`),
+  getCorrectionRequests: () =>
+    request<{ requests: CorrectionRequestItem[] }>('/attendance/corrections'),
+  createCorrectionRequest: (payload: {
+    sessionId: number;
+    studentId: number;
+    requestedStatus: 'present' | 'absent';
+    reason: string;
+  }) =>
+    request<{ correctionRequest: { id: number; status: string } }>('/attendance/corrections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAttendanceReports: () => request<AttendanceReportResponse>('/attendance/reports?period=monthly'),
+  getDefaulters: () => request<DefaultersResponse>('/attendance/defaulters'),
 };

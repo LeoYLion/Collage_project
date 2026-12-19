@@ -2,24 +2,56 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { api, type TeacherClassItem } from '../../src/services/api';
+import {
+  api,
+  type AttendanceColor,
+  type TeacherClassItem,
+} from '../../src/services/api';
 import { getCacheData, setCacheData } from '../../src/services/storage';
 import { Card, PrimaryButton } from '../../src/components/ui';
 import { Colors } from '../../src/theme/colors';
 
 const CLASSES_CACHE_KEY = 'teacher_classes';
 
+function getTierColors(color: AttendanceColor) {
+  if (color === 'green') return { bg: Colors.successBg, fg: Colors.success };
+  if (color === 'orange') return { bg: Colors.warningBg, fg: Colors.warning };
+  return { bg: Colors.dangerBg, fg: Colors.danger };
+}
+
 export default function ClassesScreen() {
   const router = useRouter();
   const [classes, setClasses] = useState<TeacherClassItem[]>([]);
+  const [classStats, setClassStats] = useState<
+    Record<number, { pct: number; color: AttendanceColor; defaulters: number }>
+  >({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadClasses = useCallback(async () => {
     try {
-      const res = await api.getTeacherClasses();
+      const [res, reportRes, defRes] = await Promise.all([
+        api.getTeacherClasses(),
+        api.getAttendanceReports().catch(() => null),
+        api.getDefaulters().catch(() => null),
+      ]);
       setClasses(res.classes);
       await setCacheData(CLASSES_CACHE_KEY, res.classes);
+
+      if (reportRes) {
+        const statsMap: Record<number, { pct: number; color: AttendanceColor; defaulters: number }> = {};
+        for (const c of reportRes.byClass) {
+          const defCount = defRes
+            ? defRes.defaulters.filter((d) => d.classId === c.classId).length
+            : 0;
+          statsMap[c.classId] = {
+            pct: c.attendancePercentage,
+            color: c.color,
+            defaulters: defCount,
+          };
+        }
+        setClassStats(statsMap);
+      }
     } catch {
       const cached = await getCacheData<TeacherClassItem[]>(CLASSES_CACHE_KEY);
       if (cached) setClasses(cached);
@@ -57,35 +89,53 @@ export default function ClassesScreen() {
             <Text style={styles.empty}>No classes assigned yet.</Text>
           </Card>
         ) : (
-          classes.map((item) => (
-            <Card key={item.assignmentId} style={styles.card}>
-              <View style={styles.row}>
-                <View style={styles.info}>
-                  <Text style={styles.subjectName}>
-                    {item.subjectName} ({item.subjectCode})
-                  </Text>
-                  <Text style={styles.meta}>
-                    {item.className} {item.section} • {item.academicYear}
-                  </Text>
-                  <Text style={styles.studentCount}>{item.studentCount} Students</Text>
+          classes.map((item) => {
+            const stat = classStats[item.classId];
+            const tier = stat ? getTierColors(stat.color) : null;
+            return (
+              <Card key={item.assignmentId} style={styles.card}>
+                <View style={styles.row}>
+                  <View style={styles.info}>
+                    <Text style={styles.subjectName}>
+                      {item.subjectName} ({item.subjectCode})
+                    </Text>
+                    <Text style={styles.meta}>
+                      {item.className} {item.section} • {item.academicYear}
+                    </Text>
+                    <View style={styles.badgesRow}>
+                      <Text style={styles.studentCount}>{item.studentCount} Students</Text>
+                      {stat && tier ? (
+                        <View style={[styles.pctBadge, { backgroundColor: tier.bg }]}>
+                          <Text style={[styles.pctText, { color: tier.fg }]}>{stat.pct}% Avg</Text>
+                        </View>
+                      ) : null}
+                      {stat && stat.defaulters > 0 ? (
+                        <View style={[styles.pctBadge, { backgroundColor: Colors.dangerBg }]}>
+                          <Text style={[styles.pctText, { color: Colors.danger }]}>
+                            {stat.defaulters} Low Attendance
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
                 </View>
-              </View>
-              <PrimaryButton
-                title="Take Attendance"
-                variant="secondary"
-                onPress={() =>
-                  router.push({
-                    pathname: '/(tabs)/attendance',
-                    params: {
-                      classId: String(item.classId),
-                      subjectId: String(item.subjectId),
-                    },
-                  })
-                }
-                style={styles.btn}
-              />
-            </Card>
-          ))
+                <PrimaryButton
+                  title="Take Attendance"
+                  variant="secondary"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(tabs)/attendance',
+                      params: {
+                        classId: String(item.classId),
+                        subjectId: String(item.subjectId),
+                      },
+                    })
+                  }
+                  style={styles.btn}
+                />
+              </Card>
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>
@@ -101,7 +151,10 @@ const styles = StyleSheet.create({
   info: { flex: 1 },
   subjectName: { fontSize: 16, fontWeight: '700', color: Colors.navy },
   meta: { fontSize: 13, color: Colors.textSecondary, marginTop: 3 },
-  studentCount: { fontSize: 13, fontWeight: '700', color: Colors.royalBlue, marginTop: 6 },
+  badgesRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 8 },
+  studentCount: { fontSize: 13, fontWeight: '700', color: Colors.royalBlue },
+  pctBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  pctText: { fontSize: 12, fontWeight: '700' },
   btn: { height: 44, marginTop: 12 },
   empty: { textAlign: 'center', color: Colors.textMuted, fontSize: 14 },
 });

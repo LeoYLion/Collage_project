@@ -4,6 +4,9 @@ import { getDb } from '../db/database';
 import { authenticate, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { AppError } from '../middleware/errorHandler';
+import { calculatePercentage, getAttendanceColor, getThresholds } from '../services/attendanceAnalytics';
+import { formatAbsentMessage } from '../services/whatsappService';
+import { triggerNotificationWorker } from '../services/whatsappWorker';
 
 const router = Router();
 router.use(authenticate, requireRole('teacher'));
@@ -388,23 +391,26 @@ router.post('/attendance', validateBody(submitAttendanceSchema), (req, res, next
 
         for (const st of absentStudents) {
           if (st.parentId && st.whatsappNumber) {
-            const payload = JSON.stringify({
+            const templateParams = {
               student_name: st.studentName,
               class_name: `${lecture.className} ${lecture.section}`,
               subject_name: lecture.subjectName,
               date: targetDate,
               teacher_name: teacher.fullName,
-            });
+            };
+            const payload = JSON.stringify(templateParams);
+            const messageText = formatAbsentMessage(templateParams);
             db.run(
               `INSERT OR IGNORE INTO whatsapp_notifications
-                (session_id, student_id, parent_id, recipient_phone, template_name, payload_json, status)
-               VALUES (?, ?, ?, ?, ?, ?, 'queued')`,
+                (session_id, student_id, parent_id, recipient_phone, template_name, payload_json, message_text, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')`,
               sessionId,
               st.studentId,
               st.parentId,
               st.whatsappNumber,
               templateName,
-              payload
+              payload,
+              messageText
             );
             queuedCount++;
           }
@@ -413,6 +419,10 @@ router.post('/attendance', validateBody(submitAttendanceSchema), (req, res, next
 
       return { sessionId, queuedCount };
     });
+
+    if (result.queuedCount > 0) {
+      triggerNotificationWorker();
+    }
 
     res.status(201).json({
       message: 'Attendance successfully saved',
@@ -441,10 +451,34 @@ router.get('/attendance/history', (req, res, next) => {
     const teacher = getTeacherContext(req.user!.sub);
     const limit = Math.min(Number(req.query.limit || 25), 100);
     const offset = Math.max(Number(req.query.offset || 0), 0);
+    const startDate = typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
+      ? req.query.startDate
+      : undefined;
+    const endDate = typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
+      ? req.query.endDate
+      : undefined;
+    const classId = req.query.classId !== undefined ? Number(req.query.classId) : undefined;
+
+    const clauses: string[] = ['sess.teacher_id = ?'];
+    const params: (string | number)[] = [teacher.teacherId];
+
+    if (startDate) {
+      clauses.push('sess.session_date >= ?');
+      params.push(startDate);
+    }
+    if (endDate) {
+      clauses.push('sess.session_date <= ?');
+      params.push(endDate);
+    }
+    if (classId !== undefined && Number.isInteger(classId) && classId > 0) {
+      clauses.push('sess.class_id = ?');
+      params.push(classId);
+    }
 
     const history = db.all(
       `SELECT sess.id AS sessionId,
               sess.session_date AS date,
+              c.id AS classId,
               c.name AS className,
               c.section,
               s.name AS subjectName,
@@ -459,15 +493,109 @@ router.get('/attendance/history', (req, res, next) => {
        FROM attendance_sessions sess
        JOIN classes c ON c.id = sess.class_id
        JOIN subjects s ON s.id = sess.subject_id
-       WHERE sess.teacher_id = ?
+       WHERE ${clauses.join(' AND ')}
        ORDER BY sess.session_date DESC, sess.submitted_at DESC
        LIMIT ? OFFSET ?`,
-      teacher.teacherId,
+      ...params,
       limit,
       offset
     );
 
     res.json({ history });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/attendance/:sessionId', (req, res, next) => {
+  try {
+    const db = getDb();
+    const teacher = getTeacherContext(req.user!.sub);
+    const sessionId = Number(req.params.sessionId);
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      throw new AppError(400, 'Invalid sessionId');
+    }
+
+    const session = db.get<{
+      sessionId: number;
+      teacherId: number;
+      date: string;
+      classId: number;
+      className: string;
+      section: string;
+      subjectName: string;
+      subjectCode: string;
+      totalStudents: number;
+      presentCount: number;
+      absentCount: number;
+      status: string;
+    }>(
+      `SELECT sess.id AS sessionId, sess.teacher_id AS teacherId, sess.session_date AS date,
+              c.id AS classId, c.name AS className, c.section,
+              s.name AS subjectName, s.code AS subjectCode,
+              sess.total_students AS totalStudents, sess.present_count AS presentCount,
+              sess.absent_count AS absentCount, sess.status
+       FROM attendance_sessions sess
+       JOIN classes c ON c.id = sess.class_id
+       JOIN subjects s ON s.id = sess.subject_id
+       WHERE sess.id = ?`,
+      sessionId
+    );
+
+    if (!session) {
+      throw new AppError(404, 'Attendance session not found');
+    }
+    if (session.teacherId !== teacher.teacherId) {
+      throw new AppError(403, 'You can only view your own attendance sessions');
+    }
+
+    const thresholds = getThresholds(db);
+    const sessionPct = calculatePercentage(session.presentCount, session.totalStudents);
+
+    const students = db
+      .all<{
+        studentId: number;
+        rollNumber: string;
+        fullName: string;
+        status: 'present' | 'absent';
+        overallTotal: number;
+        overallPresent: number;
+        pendingCorrectionStatus: string | null;
+      }>(
+        `SELECT st.id AS studentId,
+                st.roll_number AS rollNumber,
+                st.full_name AS fullName,
+                ar.status,
+                (SELECT COUNT(*) FROM attendance_records ar2 WHERE ar2.student_id = st.id) AS overallTotal,
+                (SELECT COALESCE(SUM(CASE WHEN ar2.status = 'present' THEN 1 ELSE 0 END), 0)
+                 FROM attendance_records ar2 WHERE ar2.student_id = st.id) AS overallPresent,
+                (SELECT cr.status FROM attendance_correction_requests cr
+                 WHERE cr.session_id = ar.session_id AND cr.student_id = st.id AND cr.status = 'pending'
+                 LIMIT 1) AS pendingCorrectionStatus
+         FROM attendance_records ar
+         JOIN students st ON st.id = ar.student_id
+         WHERE ar.session_id = ?
+         ORDER BY st.roll_number ASC, st.full_name ASC`,
+        sessionId
+      )
+      .map((row) => {
+        const pct = calculatePercentage(row.overallPresent, row.overallTotal);
+        return {
+          ...row,
+          overallPercentage: pct,
+          color: getAttendanceColor(pct, thresholds),
+        };
+      });
+
+    res.json({
+      session: {
+        ...session,
+        attendancePercentage: sessionPct,
+        color: getAttendanceColor(sessionPct, thresholds),
+      },
+      thresholds,
+      students,
+    });
   } catch (err) {
     next(err);
   }

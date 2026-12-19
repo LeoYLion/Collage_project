@@ -103,4 +103,35 @@ export function initializeSchema(db: DbClient): void {
   const schemaPath = path.resolve(__dirname, '../../../database/schema.sql');
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
   db.exec(schemaSql);
+
+  // Idempotent Phase 4 migrations for existing SQLite databases
+  const auditCols = db.all<{ name: string }>('PRAGMA table_info(attendance_audit_logs)');
+  const colNames = new Set(auditCols.map((c) => c.name));
+  if (!colNames.has('teacher_id')) {
+    db.exec('ALTER TABLE attendance_audit_logs ADD COLUMN teacher_id INTEGER REFERENCES teachers(id)');
+  }
+  if (!colNames.has('action')) {
+    db.exec("ALTER TABLE attendance_audit_logs ADD COLUMN action TEXT NOT NULL DEFAULT 'correction_approved'");
+  }
+
+  // Idempotent Phase 5 migrations for whatsapp_notifications
+  const waCols = db.all<{ name: string }>('PRAGMA table_info(whatsapp_notifications)');
+  const waColNames = new Set(waCols.map((c) => c.name));
+  if (!waColNames.has('next_retry_at')) {
+    db.exec('ALTER TABLE whatsapp_notifications ADD COLUMN next_retry_at TEXT');
+  }
+  if (!waColNames.has('message_text')) {
+    db.exec('ALTER TABLE whatsapp_notifications ADD COLUMN message_text TEXT');
+  }
+  if (!waColNames.has('is_mock')) {
+    db.exec('ALTER TABLE whatsapp_notifications ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!waColNames.has('delivered_at')) {
+    db.exec('ALTER TABLE whatsapp_notifications ADD COLUMN delivered_at TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_whatsapp_retry ON whatsapp_notifications(status, next_retry_at)');
+
+  // Default configurable attendance thresholds
+  db.run("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('attendance_threshold_percent', '75')");
+  db.run("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('orange_threshold_percent', '65')");
 }

@@ -138,8 +138,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_notifications (
   provider_message_id TEXT,
   error_message TEXT,
   retry_count INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  message_text TEXT,
+  is_mock INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   sent_at TEXT,
+  delivered_at TEXT,
   UNIQUE(session_id, student_id)
 );
 
@@ -147,6 +151,31 @@ CREATE TABLE IF NOT EXISTS whatsapp_notifications (
 CREATE TABLE IF NOT EXISTS revoked_tokens (
   jti TEXT PRIMARY KEY,
   expires_at INTEGER NOT NULL
+);
+
+-- 14. System Settings (configurable attendance thresholds)
+CREATE TABLE IF NOT EXISTS system_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 15. Attendance Correction Requests
+CREATE TABLE IF NOT EXISTS attendance_correction_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES attendance_sessions(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+  teacher_id INTEGER NOT NULL REFERENCES teachers(id) ON DELETE RESTRICT,
+  requested_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  previous_status TEXT NOT NULL CHECK(previous_status IN ('present', 'absent')),
+  requested_status TEXT NOT NULL CHECK(requested_status IN ('present', 'absent')),
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+  reviewed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  review_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  reviewed_at TEXT
 );
 
 -- Performance Indexes
@@ -160,5 +189,9 @@ CREATE INDEX IF NOT EXISTS idx_attendance_sessions_class_date ON attendance_sess
 CREATE INDEX IF NOT EXISTS idx_attendance_records_session ON attendance_records(session_id);
 CREATE INDEX IF NOT EXISTS idx_attendance_records_student ON attendance_records(student_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_session ON attendance_audit_logs(session_id);
+CREATE INDEX IF NOT EXISTS idx_corrections_teacher_status ON attendance_correction_requests(teacher_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_pending_correction
+  ON attendance_correction_requests(session_id, student_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_whatsapp_status ON whatsapp_notifications(status);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_provider_msg ON whatsapp_notifications(provider_message_id);
 CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at);

@@ -1,8 +1,16 @@
 node_modules/
 dist/
+build/
 .expo/
 .env
+.env.*
+!.env.example
 *.db
 *.db-shm
 *.db-wal
 database/backups/*.db
+*.tsbuildinfo
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

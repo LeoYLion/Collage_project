@@ -27,7 +27,9 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="home" size={size} color={typeof color === 'string' ? color : Colors.royalBlue} />
+          ),
         }}
       />
       <Tabs.Screen
@@ -35,7 +37,11 @@ export default function TabsLayout() {
         options={{
           title: 'Attendance',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="checkmark-done-circle" size={size} color={color} />
+            <Ionicons
+              name="checkmark-done-circle"
+              size={size}
+              color={typeof color === 'string' ? color : Colors.royalBlue}
+            />
           ),
         }}
       />
@@ -43,21 +49,27 @@ export default function TabsLayout() {
         name="classes"
         options={{
           title: 'Classes',
-          tabBarIcon: ({ color, size }) => <Ionicons name="book" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="book" size={size} color={typeof color === 'string' ? color : Colors.royalBlue} />
+          ),
         }}
       />
       <Tabs.Screen
         name="history"
         options={{
           title: 'History',
-          tabBarIcon: ({ color, size }) => <Ionicons name="time" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="time" size={size} color={typeof color === 'string' ? color : Colors.royalBlue} />
+          ),
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, size }) => <Ionicons name="person" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person" size={size} color={typeof color === 'string' ? color : Colors.royalBlue} />
+          ),
         }}
       />
     </Tabs>
